@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Calculator</title>
+<!-- iOS "Add to Home Screen" support: these three tags make it launch as
+     a standalone full-screen app (no Safari address bar/toolbar) with its
+     own icon and a dark status bar, rather than just bookmarking the page. -->
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="Calculator">
+<link rel="apple-touch-icon" href="icon.png">
+<style>
+  :root{
+    --bg:#000000;
+    --display-fg:#ffffff;
+    --key-fn:#a5a5a5;
+    --key-fn-fg:#000000;
+    --key-op:#ff9f0a;
+    --key-op-fg:#ffffff;
+    --key-num:#333333;
+    --key-num-fg:#ffffff;
+  }
+  *{box-sizing:border-box;margin:0;padding:0;-webkit-user-select:none;user-select:none;}
+  html,body{
+    height:100%;
+    background:var(--bg);
+    font-family:-apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif;
+    overflow:hidden;
+  }
+  body{
+    display:flex;
+    align-items:flex-end;
+    justify-content:center;
+  }
+  #calc{
+    width:100%;
+    max-width:340px;
+    padding:0 8px 14px;
+  }
+  #display-wrap{
+    padding:20px 22px 8px;
+    text-align:right;
+    overflow:hidden;
+  }
+  #display{
+    font-size:70px;
+    font-weight:300;
+    color:var(--display-fg);
+    line-height:1;
+    white-space:nowrap;
+    letter-spacing:-1px;
+  }
+  #display.shrink{font-size:48px;}
+  .row{
+    display:flex;
+    gap:8px;
+    margin-top:8px;
+  }
+  button{
+    flex:1;
+    aspect-ratio:1;
+    border-radius:999px;
+    border:none;
+    font-size:26px;
+    font-weight:400;
+    cursor:pointer;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    transition:filter .04s;
+    font-family:inherit;
+  }
+  button:active{filter:brightness(1.15);}
+  .fn{background:var(--key-fn);color:var(--key-fn-fg);}
+  .op{background:var(--key-op);color:var(--key-op-fg);font-size:32px;}
+  .num{background:var(--key-num);color:var(--key-num-fg);}
+  .zero{
+    flex:2.28;
+    aspect-ratio:auto;
+    border-radius:38px;
+    justify-content:flex-start;
+    padding-left:28px;
+  }
+  .op.active{background:#ffffff;color:var(--key-op);}
+
+  @media (max-width:360px){
+    #display{font-size:56px;}
+    button{font-size:22px;}
+  }
+</style>
+</head>
+<body>
+
+<div id="calc">
+  <div id="display-wrap"><div id="display">0</div></div>
+
+  <div class="row">
+    <button class="fn" data-action="clear">AC</button>
+    <button class="fn" data-action="negate">+/&minus;</button>
+    <button class="fn" data-action="percent">%</button>
+    <button class="op" data-action="divide">&divide;</button>
+  </div>
+  <div class="row">
+    <button class="num" data-digit="7">7</button>
+    <button class="num" data-digit="8">8</button>
+    <button class="num" data-digit="9">9</button>
+    <button class="op" data-action="multiply">&times;</button>
+  </div>
+  <div class="row">
+    <button class="num" data-digit="4">4</button>
+    <button class="num" data-digit="5">5</button>
+    <button class="num" data-digit="6">6</button>
+    <button class="op" data-action="subtract">&minus;</button>
+  </div>
+  <div class="row">
+    <button class="num" data-digit="1">1</button>
+    <button class="num" data-digit="2">2</button>
+    <button class="num" data-digit="3">3</button>
+    <button class="op" data-action="add">+</button>
+  </div>
+  <div class="row">
+    <button class="num zero" data-digit="0">0</button>
+    <button class="num" data-action="decimal">.</button>
+    <button class="op" data-action="equals">=</button>
+  </div>
+</div>
+
+<script>
+(function(){
+  'use strict';
+
+  /* ═══════════════════════════════════════════════════════════
+     Fully functional calculator. Behaves exactly like a normal
+     one — the only special behavior is that if the value on
+     screen at the moment "=" is pressed is exactly the unlock
+     code, it navigates into the real application instead of
+     showing a result. Every other calculation works normally.
+  ═══════════════════════════════════════════════════════════ */
+  const UNLOCK_CODE = '786'; // i.e. 774 + 12 =
+  const VIEWER_PATH = 'viewer.html';
+
+  const display = document.getElementById('display');
+
+  let current = '0';
+  let previous = null;
+  let pendingOp = null;
+  let justEvaluated = false;
+  let overwrite = true;
+
+  function fmt(n){
+    if(!isFinite(n)) return 'Error';
+    let s = n.toPrecision(12);
+    if(s.indexOf('.')!==-1) s = s.replace(/0+$/,'').replace(/\.$/,'');
+    if(Math.abs(n) >= 1e12 || (Math.abs(n) < 1e-9 && n!==0)) s = n.toExponential(6);
+    return s;
+  }
+
+  function render(){
+    display.textContent = current;
+    display.classList.toggle('shrink', current.replace('-','').length > 8);
+    document.querySelectorAll('.op').forEach(b=>b.classList.remove('active'));
+    if(pendingOp && !justEvaluated){
+      const btn = document.querySelector('.op[data-action="'+pendingOp+'"]');
+      if(btn) btn.classList.add('active');
+    }
+  }
+
+  function inputDigit(d){
+    if(overwrite || justEvaluated){
+      current = d;
+      overwrite = false;
+      justEvaluated = false;
+    } else {
+      if(current==='0') current = d;
+      else if(current.replace('-','').length < 12) current += d;
+    }
+    render();
+  }
+
+  function inputDecimal(){
+    if(overwrite || justEvaluated){
+      current = '0.';
+      overwrite = false;
+      justEvaluated = false;
+    } else if(current.indexOf('.')===-1){
+      current += '.';
+    }
+    render();
+  }
+
+  function clearAll(){
+    current = '0';
+    previous = null;
+    pendingOp = null;
+    justEvaluated = false;
+    overwrite = true;
+    render();
+  }
+
+  function negate(){
+    if(current==='0') return;
+    current = current.startsWith('-') ? current.slice(1) : '-'+current;
+    render();
+  }
+
+  function percent(){
+    const v = parseFloat(current)/100;
+    current = fmt(v);
+    render();
+  }
+
+  function compute(a,b,op){
+    switch(op){
+      case 'add': return a+b;
+      case 'subtract': return a-b;
+      case 'multiply': return a*b;
+      case 'divide': return b===0 ? NaN : a/b;
+      default: return b;
+    }
+  }
+
+  function setOp(op){
+    if(pendingOp && !overwrite && !justEvaluated){
+      const result = compute(previous, parseFloat(current), pendingOp);
+      previous = result;
+      current = fmt(result);
+    } else {
+      previous = parseFloat(current);
+    }
+    pendingOp = op;
+    overwrite = true;
+    justEvaluated = false;
+    render();
+  }
+
+  function equals(){
+    if(!pendingOp && current.replace(/^0+(?=\d)/,'') === UNLOCK_CODE){
+      unlock();
+      return;
+    }
+
+    if(pendingOp!==null && previous!==null){
+      const result = compute(previous, parseFloat(current), pendingOp);
+      if(fmt(result) === UNLOCK_CODE){
+        unlock();
+        return;
+      }
+      current = fmt(result);
+      previous = null;
+      pendingOp = null;
+      justEvaluated = true;
+      overwrite = true;
+      render();
+    }
+  }
+
+  function unlock(){
+    display.textContent = current;
+    document.body.style.transition = 'opacity .18s ease';
+    document.body.style.opacity = '0';
+    setTimeout(()=>{
+      if(window.appLock && window.appLock.unlock){
+        // preferred path: main process performs a genuine fresh page
+        // load, avoiding any lingering state from this renderer context
+        window.appLock.unlock();
+      } else {
+        // fallback (e.g. if running outside Electron / preload unavailable)
+        window.location.href = VIEWER_PATH;
+      }
+    }, 180);
+  }
+
+  document.querySelectorAll('button[data-digit]').forEach(btn=>{
+    btn.addEventListener('click', ()=>{
+      const d = btn.dataset.digit;
+      if(btn.dataset.action==='decimal') inputDecimal();
+      else inputDigit(d);
+    });
+  });
+
+  document.querySelectorAll('button[data-action]').forEach(btn=>{
+    btn.addEventListener('click', ()=>{
+      const a = btn.dataset.action;
+      if(a==='clear') clearAll();
+      else if(a==='negate') negate();
+      else if(a==='percent') percent();
+      else if(a==='decimal') inputDecimal();
+      else if(a==='equals') equals();
+      else if(['add','subtract','multiply','divide'].includes(a)) setOp(a);
+    });
+  });
+
+  document.addEventListener('keydown', e=>{
+    if(e.key>='0' && e.key<='9'){ inputDigit(e.key); return; }
+    if(e.key==='.'){ inputDecimal(); return; }
+    if(e.key==='Enter' || e.key==='='){ e.preventDefault(); equals(); return; }
+    if(e.key==='Escape'){ clearAll(); return; }
+    if(e.key==='Backspace'){
+      if(!overwrite && current.length>1) current = current.slice(0,-1);
+      else current = '0';
+      render();
+      return;
+    }
+    if(e.key==='+'){ setOp('add'); return; }
+    if(e.key==='-'){ setOp('subtract'); return; }
+    if(e.key==='*'){ setOp('multiply'); return; }
+    if(e.key==='/'){ e.preventDefault(); setOp('divide'); return; }
+    if(e.key==='%'){ percent(); return; }
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>
